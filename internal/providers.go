@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -44,21 +45,50 @@ func (s *PaystackService) Provider() PSPProvider {
 	return Paystack
 }
 
+// looseObject is a JSON object from a provider's webhook that is allowed to be
+// something else.
+//
+// Providers do not keep to one shape for their free-form fields. Paystack sends
+// "metadata": {...} when the charge was created with metadata, but "metadata": ""
+// (also "0" or null) when it was created without. Decoded into a plain
+// map[string]any, the string made json.Unmarshal fail for the whole payload: the
+// relay answered 400 and a valid, signed notice was never stored or forwarded.
+//
+// These fields are only ever searched for an optional payment reference, so a value
+// that is not an object is read as an empty one, never as an error.
+type looseObject map[string]any
+
+// UnmarshalJSON decodes a JSON object, and leaves the map empty for any other JSON
+// value (string, number, boolean, array, null). An object that is itself malformed
+// cannot reach this method: json.Unmarshal checks the whole document's syntax first.
+func (o *looseObject) UnmarshalJSON(data []byte) error {
+	*o = nil
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	var object map[string]any
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	*o = object
+	return nil
+}
+
 type paystackWebhookPayload struct {
 	Event string `json:"event"`
 	Data  struct {
 		ID            any              `json:"id"`
 		Reference     string           `json:"reference"`
 		Channel       string           `json:"channel"`
-		Metadata      map[string]any   `json:"metadata"`
-		Authorization map[string]any   `json:"authorization"`
+		Metadata      looseObject      `json:"metadata"`
+		Authorization looseObject      `json:"authorization"`
 		Customer      paystackCustomer `json:"customer"`
 	} `json:"data"`
 }
 
 type paystackCustomer struct {
-	Email    string         `json:"email"`
-	Metadata map[string]any `json:"metadata"`
+	Email    string      `json:"email"`
+	Metadata looseObject `json:"metadata"`
 }
 
 func (s *PaystackService) VerifyAndParse(_ context.Context, headers http.Header, body []byte) (*NormalizedWebhook, error) {
@@ -124,16 +154,16 @@ func (s *FlutterwaveService) Provider() PSPProvider {
 }
 
 type flutterwaveWebhookPayload struct {
-	Event     string         `json:"event"`
-	EventType string         `json:"event.type"`
-	MetaData  map[string]any `json:"meta_data"`
+	Event     string      `json:"event"`
+	EventType string      `json:"event.type"`
+	MetaData  looseObject `json:"meta_data"`
 	Data      struct {
-		ID          any            `json:"id"`
-		TxRef       string         `json:"tx_ref"`
-		TxRefCamel  string         `json:"txRef"`
-		FlwRef      string         `json:"flw_ref"`
-		PaymentType string         `json:"payment_type"`
-		Meta        map[string]any `json:"meta"`
+		ID          any         `json:"id"`
+		TxRef       string      `json:"tx_ref"`
+		TxRefCamel  string      `json:"txRef"`
+		FlwRef      string      `json:"flw_ref"`
+		PaymentType string      `json:"payment_type"`
+		Meta        looseObject `json:"meta"`
 	} `json:"data"`
 }
 
@@ -208,9 +238,9 @@ func (s *MonnifyService) Provider() PSPProvider {
 type monnifyWebhookPayload struct {
 	EventType string `json:"eventType"`
 	EventData struct {
-		TransactionReference string         `json:"transactionReference"`
-		PaymentReference     string         `json:"paymentReference"`
-		MetaData             map[string]any `json:"metaData"`
+		TransactionReference string      `json:"transactionReference"`
+		PaymentReference     string      `json:"paymentReference"`
+		MetaData             looseObject `json:"metaData"`
 		Product              struct {
 			Type      string `json:"type"`
 			Reference string `json:"reference"`

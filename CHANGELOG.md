@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hardened config file path resolution with `filepath.Clean`.
 
 ### Fixed
+- Webhooks whose free-form fields are not JSON objects are no longer refused. Paystack sends `"metadata": ""` for a charge created without metadata; the parser expected an object, failed to decode the whole payload and answered `400`, so a valid, signed notice was never stored or forwarded. `metadata`, `authorization` and customer `metadata` (Paystack), `meta_data` and `data.meta` (Flutterwave) and `metaData` (Monnify) now read any non-object value as empty, and the notice is routed by its reference as usual (#15).
 - Upgraded `golangci/golangci-lint-action` to `v9` (`v2.15.0`) in `.github/workflows/ci.yml` to support `.golangci.yml` v2 and Go 1.27+.
 - Updated `Dockerfile` builder image to `golang:1.27-alpine` with `GOTOOLCHAIN=auto` and corrected `HEALTHCHECK` endpoint to `/v1/healthz`; added `.dockerignore` to exclude build/coverage artifacts.
 - Set `.DEFAULT_GOAL := build` in `Makefile` and replaced CodeQL autobuild with an explicit `go build -v ./...` step in `.github/workflows/codeql.yml` (`v4`) to prevent CodeQL from hanging on `make run`.
