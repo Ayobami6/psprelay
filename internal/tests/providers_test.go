@@ -58,6 +58,71 @@ func TestPaystackService_VerifyAndParse(t *testing.T) {
 		}
 	})
 
+	// Paystack sends "metadata": "" for a charge created without metadata. Such a
+	// notice was refused with 400 and never forwarded; it must be routed by its
+	// reference like any other.
+	t.Run("accepts metadata that is not an object and routes by the reference", func(t *testing.T) {
+		notObjects := map[string]string{
+			"empty string": `""`,
+			"string zero":  `"0"`,
+			"null":         `null`,
+			"number":       `0`,
+			"boolean":      `false`,
+			"array":        `[]`,
+			"empty object": `{}`,
+		}
+		for name, metadata := range notObjects {
+			t.Run(name, func(t *testing.T) {
+				body := []byte(`{"event":"charge.success","data":{"id":9010,"reference":"algx-3f2a9c",` +
+					`"channel":"card","metadata":` + metadata + `,"authorization":` + metadata + `,` +
+					`"customer":{"email":"payer@example.test","metadata":` + metadata + `}}}`)
+				headers := make(http.Header)
+				headers.Set("X-Paystack-Signature", internal.ComputeHMACSHA512Hex(body, secret))
+
+				norm, err := svc.VerifyAndParse(context.Background(), headers, body)
+				if err != nil {
+					t.Fatalf("expected no error, got: %v", err)
+				}
+				if norm.PaymentReference != "algx-3f2a9c" {
+					t.Errorf("expected reference algx-3f2a9c, got %q", norm.PaymentReference)
+				}
+				if norm.ProviderEventID != "charge.success:9010" {
+					t.Errorf("expected event id charge.success:9010, got %q", norm.ProviderEventID)
+				}
+				if norm.IsDVA {
+					t.Errorf("expected IsDVA=false")
+				}
+			})
+		}
+	})
+
+	t.Run("still reads a reference from customer metadata when data.metadata is a string", func(t *testing.T) {
+		body := []byte(`{"event":"charge.success","data":{"id":9011,"reference":"T1122334455",` +
+			`"channel":"dedicated_nuban","metadata":"",` +
+			`"customer":{"metadata":{"reference":"MN_dva_custom_2"}}}}`)
+		headers := make(http.Header)
+		headers.Set("X-Paystack-Signature", internal.ComputeHMACSHA512Hex(body, secret))
+
+		norm, err := svc.VerifyAndParse(context.Background(), headers, body)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if norm.PaymentReference != "MN_dva_custom_2" {
+			t.Errorf("expected customer metadata reference MN_dva_custom_2, got %q", norm.PaymentReference)
+		}
+	})
+
+	t.Run("still rejects a body that is not valid JSON", func(t *testing.T) {
+		body := []byte(`{"event":"charge.success","data":{"metadata":{"reference":}}}`)
+		headers := make(http.Header)
+		headers.Set("X-Paystack-Signature", internal.ComputeHMACSHA512Hex(body, secret))
+
+		_, err := svc.VerifyAndParse(context.Background(), headers, body)
+		if !errors.Is(err, internal.ErrInvalidPayload) {
+			t.Fatalf("expected ErrInvalidPayload, got %v", err)
+		}
+	})
+
 	t.Run("rejects missing or invalid signature", func(t *testing.T) {
 		body := []byte(`{"event":"charge.success"}`)
 		_, err := svc.VerifyAndParse(context.Background(), make(http.Header), body)
@@ -151,6 +216,20 @@ func TestFlutterwaveService_VerifyAndParse(t *testing.T) {
 	t.Run("Provider returns Flutterwave", func(t *testing.T) {
 		if svc.Provider() != internal.Flutterwave {
 			t.Fatalf("expected %q, got %q", internal.Flutterwave, svc.Provider())
+		}
+	})
+
+	t.Run("accepts meta fields that are not objects", func(t *testing.T) {
+		body := []byte(`{"event":"charge.completed","meta_data":"","data":{"id":4460,"tx_ref":"MN_flw_1","meta":null}}`)
+		headers := make(http.Header)
+		headers.Set("verif-hash", secretHash)
+
+		norm, err := svc.VerifyAndParse(context.Background(), headers, body)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if norm.PaymentReference != "MN_flw_1" {
+			t.Errorf("expected reference MN_flw_1, got %q", norm.PaymentReference)
 		}
 	})
 
@@ -253,6 +332,21 @@ func TestMonnifyService_VerifyAndParse(t *testing.T) {
 	t.Run("Provider returns Monnify", func(t *testing.T) {
 		if svc.Provider() != internal.Monnify {
 			t.Fatalf("expected %q, got %q", internal.Monnify, svc.Provider())
+		}
+	})
+
+	t.Run("accepts metaData that is not an object", func(t *testing.T) {
+		body := []byte(`{"eventType":"SUCCESSFUL_TRANSACTION","eventData":{` +
+			`"transactionReference":"MNFY|2026|002","paymentReference":"TC_pay_02","metaData":""}}`)
+		headers := make(http.Header)
+		headers.Set("monnify-signature", internal.ComputeHMACSHA512Hex(body, secret))
+
+		norm, err := svc.VerifyAndParse(context.Background(), headers, body)
+		if err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+		if norm.PaymentReference != "TC_pay_02" {
+			t.Errorf("expected reference TC_pay_02, got %q", norm.PaymentReference)
 		}
 	})
 
